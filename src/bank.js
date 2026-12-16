@@ -1,20 +1,10 @@
-import { readings, surveys, events, opinions } from './content.js'
+import { drawMaterials } from './rotation.js'
 import { photos } from './photos.js'
 
 export const parts = ['', '지문 읽기', '사진 묘사', '질문에 답하기', '표 보고 답하기', '의견 제시하기']
 const photoPrompt = 'Describe the picture in as much detail as you can.'
 const partsByNumber = [0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 5]
 const responseTimes = [0, 45, 45, 30, 30, 15, 15, 30, 15, 15, 30, 60]
-const interviewTopics = new Map(
-  surveys.flatMap(([topic, ...questions]) => questions.map((text) => [text, topic])),
-)
-
-// Neighboring photo IDs often show similar settings. Pair a photo from the
-// first half of the collection with one from the second half instead.
-const split = Math.ceil(photos.length / 2)
-const photoOrder = photos
-  .slice(0, split)
-  .flatMap((photo, i) => (i + split < photos.length ? [photo, photos[i + split]] : [photo]))
 
 function timing(num) {
   const part = partsByNumber[num]
@@ -27,51 +17,25 @@ function timing(num) {
   }
 }
 
-// Rotate the tie-break order every day. Among equally dated attempts, prefer
-// unseen material, then the least recently seen. Count individual questions
-// so focused practice and older V4 sessions also influence the next selection.
-function chooser(sessions, day, variant) {
-  const seen = new Map()
-  for (const { questions, startedAt, updated, date } of sessions) {
-    const stamp = startedAt || updated || Date.parse(date) || 1
-    for (const q of questions) {
-      const id = q.photo?.url || q.schedule?.title || interviewTopics.get(q.text) || q.text
-      seen.set(id, Math.max(seen.get(id) || 0, stamp))
-    }
-  }
-  return (pool, getID, count = 1) => {
-    const offset = ((((day + variant) * count) % pool.length) + pool.length) % pool.length
-    const rotated = pool.slice(offset).concat(pool.slice(0, offset))
-    const lastSeen = (item) => seen.get(getID(item)) || 0
-    return rotated.sort((a, b) => lastSeen(a) - lastSeen(b)).slice(0, count)
-  }
-}
-
 export function buildSet(dateString, sessions = [], variant = 0) {
   const saved =
     !variant && sessions.find((s) => s.date === dateString && s.mode === 'daily' && s.questions.length === 11)
   if (saved) return structuredClone(saved.questions)
   const day = Date.parse(dateString + 'T00:00:00Z') / 86400000
-  const pick = chooser(sessions, day, variant)
-  const [survey] = pick(surveys, (s) => s[0])
-  const [event] = pick(events, (e) => e.title)
-  const { questions, ...schedule } = structuredClone(event)
-  schedule.date = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'UTC',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  }).format((day + 21) * 86400000)
+  const material = drawMaterials(day, sessions, variant)
+  const { topic, lines } = material.interview
+  // Keep the answer key out of built-in sessions and the exam renderer.
+  const { questions, samples, ...schedule } = structuredClone(material.event)
   const intro =
     'Imagine that a research company is conducting a survey about ' +
-    survey[0] +
+    topic +
     '. You have agreed to participate in a telephone interview.'
   return [
-    ...pick(readings, (t) => t, 2).map((text) => ({ text })),
-    ...pick(photoOrder, (p) => p.url, 2).map((photo) => ({ text: photoPrompt, photo: { ...photo } })),
-    ...survey.slice(1).map((text, i) => ({ text, ...(i === 0 && { intro }) })),
+    ...material.texts.map((text) => ({ text })),
+    ...material.photos.map((photo) => ({ text: photoPrompt, photo: { ...photo } })),
+    ...lines.map((text, i) => ({ text, ...(i === 0 && { intro }) })),
     ...questions.map((text) => ({ text, schedule })),
-    { text: pick(opinions, (t) => t)[0] },
+    { text: material.opinion },
   ].map((q, i) => ({ ...timing(i + 1), ...q }))
 }
 
@@ -150,6 +114,8 @@ export function validateQuestions(input) {
       q.photo = cleanPhoto(raw.photo, field + ' 사진')
       q.text = photoPrompt
     } else q.text = cleanText(raw.text, field + ' 지문')
+    if (q.part !== 1 && raw.modelAnswer != null)
+      q.modelAnswer = cleanText(raw.modelAnswer, field + ' 모범답안')
     if (q.num === 5 && raw.intro) q.intro = cleanText(raw.intro, field + ' 상황 설명', 600)
     if (q.part === 4) {
       if (raw.schedule != null || !schedule) {

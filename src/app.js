@@ -3,7 +3,7 @@ import { parts, buildSet } from './bank.js'
 import { initDB, loadAll, loadLibrary, saveLibrary, saveSession, deleteSession } from './storage.js'
 import { dashboard, partOptions, records, notes, stats, phrases } from './study.js'
 import { setup, microphoneDialog } from './exam-view.js'
-import { review } from './review.js'
+import { review, stopSample } from './review.js'
 import { settings } from './settings.js'
 
 const menu = {
@@ -86,6 +86,7 @@ async function update(values) {
 }
 
 function launch(test) {
+  stopSample()
   $$('audio').forEach((audio) => audio.pause())
   setup(test, {
     onSave: save,
@@ -125,6 +126,7 @@ function retry(s, n) {
 }
 
 function editPhrase(item = {}) {
+  stopSample()
   const box = modal(
     item.id ? '문장 수정' : '만능문장 추가',
     `<form class="stack">
@@ -168,7 +170,7 @@ function render(state) {
   if (!Object.hasOwn(menu, page) && page !== 'review') page = 'home'
   current = { page, id, num }
   renderedDay = dayKey()
-  document.title = (menu[page]?.[0] || '답변 복습') + ' · TOEIC SPEAKING PRO V5'
+  document.title = (menu[page]?.[0] || '답변 복습') + ' · TOEIC SPEAKING PRO V5.1'
   $$('nav button').forEach((b) =>
     b.setAttribute(
       'aria-current',
@@ -180,6 +182,7 @@ function render(state) {
     main.innerHTML = dashboard(sessions)
     $('#daily').onclick = () => newTest()
     $('#extra').onclick = () => newTest(null, true)
+    $('#bank').onclick = showBank
   } else if (page === 'stats') main.innerHTML = stats(sessions)
   else if (page === 'review') {
     const s = find(id)
@@ -201,10 +204,7 @@ function render(state) {
       $('#date').value = ''
       filter()
     }
-    $('#settings-import').onclick = () => {
-      openSettings()
-      $('#choose-import').scrollIntoView()
-    }
+    $('#settings-import').onclick = showBank
     filter()
   } else {
     const isNotes = page === 'notes'
@@ -255,7 +255,12 @@ function refreshDay() {
 document.addEventListener('visibilitychange', refreshDay)
 setInterval(refreshDay, 60000)
 
+function showBank() {
+  openSettings()
+  $('#question-bank').scrollIntoView()
+}
 function openSettings() {
+  stopSample()
   settings({
     library,
     update,
@@ -282,6 +287,7 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (button.id === 'mic') {
+    stopSample()
     $$('audio').forEach((audio) => audio.pause())
     microphoneDialog()
   }
