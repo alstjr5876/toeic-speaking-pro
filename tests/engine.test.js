@@ -164,7 +164,10 @@ test('Part 1 speaks only directions; Part 4 allows study time, then reads Q10 tw
       line.onend()
     },
   })
-  const { exam, state } = setup([questions[0], questions[7], questions[9]], { voice: true })
+  const { exam, state } = setup(
+    [questions[0], questions[7], questions[9]].map((q) => ({ ...q, modelAnswer: 'Private model answer.' })),
+    { voice: true },
+  )
   await exam.start()
   assert.match(spoken[0], /Read the text/)
   assert.doesNotMatch(spoken[0], /Example prompt/)
@@ -178,6 +181,7 @@ test('Part 1 speaks only directions; Part 4 allows study time, then reads Q10 tw
   await exam.next()
   await tick(0)
   assert.equal(spoken.filter((line) => line.includes(questions[9].text)).length, 2)
+  assert.ok(spoken.every((line) => !line.includes('Private model answer')))
   await exam.stop()
 })
 

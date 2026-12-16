@@ -2,7 +2,7 @@ import { photos } from './src/photos.js'
 
 // Bump RELEASE whenever shipping changed app files, including the question bank.
 // Store different versions and GitHub Pages projects in separate caches.
-const RELEASE = '5.0.0'
+const RELEASE = '5.1.0'
 const scope = self.registration.scope
 const prefix = 'toeic-speaking-pro:' + encodeURIComponent(scope) + ':'
 const cacheName = prefix + RELEASE
@@ -22,6 +22,19 @@ const files = new Set(
     './src/exam.js',
     './src/media.js',
     './src/bank.js',
+    './src/generator.js',
+    './src/rotation.js',
+    './src/passages.js',
+    './src/scenes.js',
+    './src/interviews.js',
+    './src/schedules.js',
+    './src/opinions.js',
+    './src/models.js',
+    './src/photo-samples.js',
+    './src/legacy-samples.js',
+    './src/event-samples.js',
+    './src/interview-samples.js',
+    './src/opinion-samples.js',
     './src/content.js',
     './src/photos.js',
     './src/storage.js',

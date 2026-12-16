@@ -210,6 +210,7 @@ async function phase(page, num, name, seconds) {
   const selector = '#exam[data-num="' + num + '"][data-phase="' + name + '"]'
   await page.locator(selector).waitFor()
   await checkWidth(page, 'Q' + num + ' ' + name)
+  assert.equal(await page.locator('[data-example], [data-listen], #results').count(), 0)
   const clock = new Date(seconds * 1000).toISOString().slice(14, 19)
   assert.equal(await page.locator('#clock').innerText(), clock)
   assert.equal(await page.locator('#question').isVisible(), name !== 'study')
@@ -422,6 +423,183 @@ async function desktop(browser, url) {
   await page.close()
 }
 
+// Start through the UI, inspect only the first question, then read the saved
+// set after leaving the exam. Never infer freshness from a changing session ID.
+const privateAnswer = 'This text belongs only in my review.'
+const importedModel = 'I would take the train. <strong>Private example</strong>'
+async function startAndSave(page, selector, mode, photo) {
+  await page.locator(selector).click()
+  await configure(page, false)
+  await page.locator('#allowSkip').setChecked(Boolean(photo))
+  await page.locator('#start').click()
+  await page.locator('#exam[data-phase=prep]').waitFor()
+  const visible = await page.locator('body').innerText()
+  const first = await page.locator('#question').textContent()
+  assert.ok(!visible.includes(privateAnswer))
+  assert.equal(await page.locator('#results, [data-transcript], [data-example]').count(), 0)
+  assert.ok(!(await page.locator('body').textContent()).includes(importedModel))
+  if (photo) {
+    for (const num of [2, 3]) {
+      await page.locator('#next').click()
+      await page.locator('#exam[data-phase=prep][data-num="' + num + '"]').waitFor()
+    }
+    const image = page.locator('#exam img')
+    assert.equal(await image.getAttribute('src'), photo)
+    await image.evaluate((img) => img.decode())
+  }
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.locator('#stop').click()
+  await page.locator('#results').waitFor()
+  const session = await page.evaluate(async () => {
+    const { loadAll } = await import('./src/storage.js')
+    return (await loadAll()).find((s) => s.id === history.state.id)
+  })
+  assert.equal(session.mode, mode)
+  assert.equal(session.questions[0].text, first)
+  assert.equal(session.questions.length, mode === 'focus' ? 2 : 11)
+  assert.ok(!visible.includes(session.questions[1].text))
+  assert.ok(!JSON.stringify(session.questions).includes(privateAnswer))
+  return session.questions
+}
+
+async function compareExamples(page) {
+  const panels = page.locator('[data-example]')
+  assert.equal(await panels.count(), 11)
+  assert.equal(await page.locator('[data-example][open]').count(), 0)
+  const sample = page.locator('#q7 [data-example]')
+  await sample.locator('summary').click()
+  const text = await sample.locator('p').innerText()
+  assert.ok(text.length > 120)
+  await checkWidth(page, 'expanded example')
+  await sample.locator('[data-copy-example]').click()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text)
+  await sample.locator('[data-save-example]').click()
+  assert.equal(await page.locator('#modal textarea[name=text]').inputValue(), text)
+  assert.equal(await page.locator('#modal select').inputValue(), '3')
+  await page.locator('#modal [data-close]').click()
+  await page.evaluate(() => {
+    window.readLines = []
+    window.speechSynthesis.speak = (utterance) => {
+      window.readLines.push(utterance.text)
+      if (!window.holdSpeech) queueMicrotask(() => utterance.onend?.())
+    }
+    window.speechSynthesis.cancel = () => {
+      window.canceled = true
+    }
+  })
+  const listen = sample.locator('[data-listen]')
+  await listen.click()
+  assert.equal(await page.evaluate(() => window.readLines.join('')), text)
+  await page.evaluate(() => {
+    window.holdSpeech = true
+  })
+  await listen.click()
+  assert.equal(await listen.innerText(), '정지')
+  await sample.locator('summary').click()
+  await page.waitForFunction(() => window.canceled)
+  assert.equal(await page.locator('#text7').inputValue(), '')
+  await page.locator('#copy-prompt').click()
+  assert.ok(!(await page.evaluate(() => navigator.clipboard.readText())).includes(text))
+  console.log('✓ Eleven review examples, clipboard, saved phrase editor and speech cancellation')
+}
+
+async function pasteSet(page, text) {
+  const input = page.locator('#set-json')
+  if (!(await input.isVisible())) await page.locator('#import-paste').click()
+  await page.evaluate((value) => navigator.clipboard.writeText(value), text)
+  await input.focus()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+v')
+  assert.equal(await input.inputValue(), text)
+  await page.locator('#save-set').click()
+}
+
+async function generatedSets(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 360, height: 800 },
+    isMobile: true,
+    hasTouch: true,
+    timezoneId: 'Asia/Seoul',
+    locale: 'ko-KR',
+    reducedMotion: 'reduce',
+    permissions: ['clipboard-read', 'clipboard-write'],
+  })
+  observe(page)
+  // A fixed midday keeps a slow CI run from straddling midnight in Seoul.
+  await page.clock.install({ time: new Date('2026-02-14T03:00:00Z') })
+  await page.goto(url)
+  const home = () => page.locator('#results [data-page=home]').click()
+  const original = await startAndSave(page, '#daily', 'daily')
+  await compareExamples(page)
+  await page.locator('[data-transcript="1"]').fill(privateAnswer)
+  await home()
+  const extra = await startAndSave(page, '#extra', 'extra')
+  await home()
+
+  // Reloading also clears any in-memory counter. Saved history must still be
+  // sufficient to select a fresh set when the new generator modules are offline.
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
+  await page.context().setOffline(true)
+  await page.reload()
+  assert.deepEqual(await startAndSave(page, '#daily', 'daily'), original)
+  await home()
+  const another = await startAndSave(page, '#extra', 'extra')
+  await home()
+  const focus = await startAndSave(page, '.part[data-part="1"]', 'focus')
+  await home()
+  await page.reload()
+  const nextFocus = await startAndSave(page, '.part[data-part="1"]', 'focus')
+  await home()
+  const full = [original, extra, another]
+  const readings = [...full, focus, nextFocus].flatMap((set) => set.slice(0, 2).map((q) => q.text))
+  const photos = full.flatMap((set) => set.slice(2, 4).map((q) => q.photo.url))
+  assert.equal(new Set(readings).size, 10)
+  assert.equal(new Set(photos).size, 6)
+  assert.equal(new Set(full.map((set) => JSON.stringify(set.slice(4, 7).map((q) => q.text)))).size, 3)
+  assert.equal(new Set(full.map((set) => JSON.stringify(set[7].schedule.rows))).size, 3)
+  assert.equal(new Set(full.map((set) => set[10].text)).size, 3)
+  console.log('✓ Same-day replay, fresh extras and focused practice across offline reloads')
+
+  await page.locator('#bank').click()
+  await checkWidth(page, 'question bank')
+  assert.equal(await page.locator('#modal .counts dt').count(), 5)
+  await page.locator('#generator-prompt').click()
+  const prompt = await page.evaluate(() => navigator.clipboard.readText())
+  assert.match(prompt, /JSON/i)
+  assert.ok(!prompt.includes(privateAnswer))
+  const sample = JSON.parse(prompt.slice(prompt.indexOf('{'), prompt.lastIndexOf('}') + 1))
+  assert.equal(sample.questions.length, 11)
+  for (const q of sample.questions.slice(2, 4)) assert.match(q.photo.url, /^\.\/assets\/photos\/\d+\.webp$/)
+  sample.title = '생성한 모의고사'
+  sample.questions[0].modelAnswer = privateAnswer
+  sample.questions[10].modelAnswer = importedModel
+  const buttons = page.locator('#sets [data-set]')
+  await pasteSet(page, '{"questions":')
+  await page.locator('#set-msg').filter({ hasText: /JSON/ }).waitFor()
+  assert.equal(await buttons.count(), 0)
+  await pasteSet(page, '```json\n' + JSON.stringify(sample) + '\n```')
+  await buttons.filter({ hasText: sample.title }).waitFor()
+  await pasteSet(page, JSON.stringify(sample))
+  await page
+    .locator('#set-msg')
+    .filter({ hasText: /이미|중복/ })
+    .waitFor()
+  assert.equal(await buttons.count(), 1)
+  await page.reload()
+  await page.locator('#daily').waitFor()
+  await page.locator('#settings').click()
+  const imported = await startAndSave(page, '#sets [data-set]', 'custom', sample.questions[2].photo.url)
+  assert.equal(imported[0].text, sample.questions[0].text)
+  await page.locator('#q11 summary').click()
+  assert.equal(await page.locator('#q11 .example-content p').innerText(), importedModel)
+  assert.equal(await page.locator('#q11 .example-content strong').count(), 0)
+  assert.deepEqual(await startAndSave(page, '#retry-exam', 'retry'), imported)
+  await page.close()
+  console.log(
+    '✓ Generator clipboard, bad JSON, fenced paste, duplicate protection, local photos and saved retry',
+  )
+}
+
 // Use a real MediaRecorder with a virtual microphone. Simulated speech events
 // let us assert the late final text, including at the boundary between questions.
 async function simultaneous(browser, url) {
@@ -511,6 +689,7 @@ try {
   await desktop(browser, url)
   await mobile(browser, url)
   await simultaneous(browser, url)
+  await generatedSets(browser, url)
   assert.deepEqual(errors, [])
   console.log('✓ No browser errors or HTTP failures')
 } catch (error) {

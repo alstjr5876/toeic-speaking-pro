@@ -4,17 +4,15 @@ import { existsSync } from 'node:fs'
 import { buildSet, validateQuestions, validateSet } from '../src/bank.js'
 import { readings, surveys, events, opinions } from '../src/content.js'
 import { photos } from '../src/photos.js'
+import { interviewGroups } from '../src/interviews.js'
+import { bankCounts, tableKey } from '../src/rotation.js'
 
 const date = '2026-04-02'
 const dateAt = (i) => new Date(Date.parse(date) + i * 86400000).toISOString().slice(0, 10)
 
 test('Each built-in set respects the 11-question format, timings and import schema', () => {
   const collected = new Set()
-  for (
-    let i = 0;
-    i < Math.max(readings.length, photos.length, surveys.length, events.length, opinions.length);
-    i++
-  ) {
+  for (let i = 0; i < 365; i++) {
     const set = buildSet(dateAt(i))
     assert.deepEqual(
       set.map((q) => q.num),
@@ -42,10 +40,14 @@ test('Each built-in set respects the 11-question format, timings and import sche
     assert.deepEqual(validateSet(JSON.parse(JSON.stringify(set))), set)
     for (const q of set) collected.add(q.photo?.url ?? q.schedule?.title ?? q.text)
   }
-  assert.equal(
-    collected.size,
-    readings.length + photos.length + surveys.length * 3 + events.length + opinions.length,
-  )
+  for (const original of [
+    ...readings,
+    ...photos.map((p) => p.url),
+    ...surveys.flatMap((s) => s.slice(1)),
+    ...events.map((e) => e.title),
+    ...opinions,
+  ])
+    assert.ok(collected.has(original), 'Original V5 material dropped: ' + original)
   assert.ok(events.every((e) => e.questions.length === 3 && e.rows.length >= 4))
   assert.ok(photos.every((p) => p.credit && p.source && existsSync(new URL('../' + p.url, import.meta.url))))
 })
@@ -94,12 +96,48 @@ test('Daily replay is stable, but extra practice and focused history affect new 
 })
 
 test('After exhaustion, the least recently used interview is selected even if records are unsorted', () => {
-  const history = surveys.map((survey, index) => ({
-    questions: [{ num: 7, part: 3, text: survey[3] }],
+  const triples = [...surveys.map((s) => s.slice(1)), ...interviewGroups.flatMap((g) => g.items)]
+  const history = triples.map((triple, index) => ({
+    questions: triple.map((text, i) => ({ num: i + 5, part: 3, text })),
     updated: 1000 + index,
   }))
   const questions = buildSet(date, history.reverse())
-  assert.equal(questions[6].text, surveys[0][3])
+  assert.deepEqual(
+    questions.slice(4, 7).map((q) => q.text),
+    triples[0],
+  )
+})
+
+test('One year of saved exams rotates actual content without relying on dates or IDs', () => {
+  const history = []
+  const passages = new Set(),
+    interviews = new Set(),
+    tables = new Set(),
+    opinions = new Set()
+  const seenPhoto = new Map(),
+    shortQuestions = new Set()
+  for (let i = 0; i < 365; i++) {
+    const date = dateAt(i)
+    const questions = buildSet(date, history)
+    for (const q of questions.slice(0, 2)) passages.add(q.text)
+    for (const { photo } of questions.slice(2, 4)) {
+      if (seenPhoto.has(photo.url)) assert.ok(i - seenPhoto.get(photo.url) >= 28)
+      seenPhoto.set(photo.url, i)
+    }
+    const lines = questions.slice(4, 7).map((q) => q.text)
+    lines.forEach((text) => shortQuestions.add(text))
+    if (i < 105) assert.equal(shortQuestions.size, (i + 1) * 3)
+    interviews.add(JSON.stringify(lines))
+    tables.add(tableKey(questions[7].schedule))
+    opinions.add(questions[10].text)
+    assert.equal(opinions.size, Math.min(i + 1, bankCounts.opinions))
+    history.push({ date, mode: 'daily', questions, startedAt: Date.parse(date) })
+  }
+  assert.equal(passages.size, 730)
+  assert.equal(interviews.size, 365)
+  assert.equal(tables.size, 365)
+  assert.equal(seenPhoto.size, photos.length)
+  assert.deepEqual(buildSet(dateAt(365), history), buildSet(dateAt(365), history.reverse()))
 })
 
 test('Import normalizes timings, preserves local photo credit and strips extra fields', () => {

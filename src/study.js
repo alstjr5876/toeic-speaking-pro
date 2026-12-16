@@ -85,13 +85,14 @@ export function dashboard(sessions) {
         <h1>오늘의 실전 모의고사</h1>
         <div class="specs"><span>${icon('layers', 17)}5개 파트</span><span>${icon('file-text', 17)}11문항</span><span>${icon('clock-3', 17)}약 20분</span></div>
         <div class="actions"><button id="daily" class="primary large">${icon('play', 18)}모의고사 시작</button>
-        <button id="extra" class="secondary large">${icon('shuffle', 18)}다른 세트</button></div>
+        <button id="extra" class="secondary large">${icon('shuffle', 18)}새 세트</button></div>
       </div>
     </section>
     ${week(sessions)}
   </div>
   <section class="block">
-    <div class="section-title"><h2>파트별 집중 훈련</h2></div>
+    <div class="section-title split"><h2>파트별 집중 훈련</h2>
+      <button class="bare more" id="bank">문제은행 ${icon('chevron-right', 16)}</button></div>
     <div class="part-grid">${parts
       .slice(1)
       .map((title, i) => {

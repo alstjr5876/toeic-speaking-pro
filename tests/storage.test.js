@@ -65,7 +65,7 @@ const focus = {
   startedAt: updated,
   mode: 'focus',
   title: '의견 제시하기',
-  questions: questions.slice(-1),
+  questions: [{ ...questions.at(-1), modelAnswer: 'An example retained in a focused retry.' }],
   answers: {
     11: {
       num: 11,
@@ -82,7 +82,14 @@ const focus = {
 }
 const library = {
   phrases: [{ id: 'phrase-1', text: 'I think so.', meaning: '그렇다고 생각해요.', part: 5, updated }],
-  sets: [{ id: 'set-1', title: '외부 세트', questions, updated }],
+  sets: [
+    {
+      id: 'set-1',
+      title: '외부 세트',
+      questions: questions.map((q) => (q.num === 11 ? focus.questions[0] : q)),
+      updated,
+    },
+  ],
 }
 
 function seedV4() {
