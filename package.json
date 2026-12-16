@@ -1,0 +1,17 @@
+{
+  "name": "toeic-speaking-pro",
+  "private": true,
+  "version": "5.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-isolation=none tests/*.test.js",
+    "test:browser": "node tests/browser.mjs",
+    "start": "python3 -m http.server 3000"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "lucide-static": "^1.93.0",
+    "playwright": "^1.66.0",
+    "pretendard": "^1.3.9"
+  }
+}
